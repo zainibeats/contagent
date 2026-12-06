@@ -1,0 +1,21 @@
+name: Smoketest
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoketest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build image
+        run: docker compose build
+        env:
+          ## Compose interpolates the whole file even for build; the launcher
+          ## sets this for real sessions.
+          PATH_TO_WORKSPACE: ${{ github.workspace }}
+
+      - name: Run smoketests
+        run: ./smoketest.sh

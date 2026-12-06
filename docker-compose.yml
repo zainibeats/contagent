@@ -40,6 +40,8 @@ services:
       - TERM=${TERM:-xterm-256color}
       - COLORTERM=${COLORTERM:-}
       - TZ=${TZ:-UTC}
+      ## Set to 1 to hide the mount summary printed at startup.
+      - CONTAGENT_QUIET=${CONTAGENT_QUIET:-0}
       ## Provider credentials. `docker compose run` does not inherit host
       ## environment, so anything the agent needs has to be listed explicitly.
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}

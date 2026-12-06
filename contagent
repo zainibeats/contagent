@@ -12,6 +12,8 @@ workspace. With no command, opens an interactive shell.
 
 Options:
   -w, --workspace DIR  Use DIR as the workspace instead of the current directory
+  -a, --attach         Open another shell (or run a command) in the session
+                       already running for this workspace
       --docker         Mount the host Docker socket (root-equivalent on the host)
       --codex          Allow nested sandboxes such as Codex's Bubblewrap
       --build          Rebuild the image before starting
@@ -26,6 +28,7 @@ REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 workspace="$PWD"
 build=0
+attach=0
 files=(-f "$REPO_DIR/docker-compose.yml")
 
 while [ "$#" -gt 0 ]; do
@@ -33,6 +36,7 @@ while [ "$#" -gt 0 ]; do
         -w|--workspace)
             [ "$#" -ge 2 ] || die "$1 needs a directory"
             workspace="$2"; shift 2 ;;
+        -a|--attach) attach=1; shift ;;
         --docker) files+=(-f "$REPO_DIR/docker-compose.docker.yml"); shift ;;
         --codex)  files+=(-f "$REPO_DIR/docker-compose.codex.yml"); shift ;;
         --build)  build=1; shift ;;
@@ -55,6 +59,30 @@ case "$workspace" in
     *[[:space:]:]*) die "workspace path contains a space or colon, which Compose cannot mount: $workspace" ;;
 esac
 
+## One session per workspace, under a predictable name, so --attach can find it.
+## The checksum keeps two projects with the same directory name apart.
+slug="$(basename "$workspace" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)"
+name="contagent-${slug%-}-$(printf '%s' "$workspace" | cksum | cut -d' ' -f1)"
+
+running="$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)"
+
+if [ "$attach" = 1 ]; then
+    [ "$running" = true ] || die "no session running for $workspace; start one with: contagent"
+    tty=(-i)
+    [ -t 0 ] && tty+=(-t)
+    ## Going through the entrypoint drops to the agent user with the same
+    ## environment and groups as the original session, instead of root.
+    exec docker exec "${tty[@]}" -e CONTAGENT_QUIET=1 "$name" /usr/local/bin/entrypoint.sh "$@"
+fi
+
+case "$running" in
+    true) die "a session is already running for $workspace; open another shell with: contagent --attach" ;;
+    false)
+        ## Left behind by a crash or daemon restart; --rm never got to clean it up.
+        printf 'contagent: removing stale container %s\n' "$name" >&2
+        docker rm "$name" >/dev/null ;;
+esac
+
 ## Shell variables override .env, so these win over any values set there.
 export PATH_TO_WORKSPACE="$workspace"
 export HOST_UID="${HOST_UID:-$(id -u)}"
@@ -66,4 +94,8 @@ if [ "$build" = 1 ]; then
     "${compose[@]}" build
 fi
 
-exec "${compose[@]}" run --rm contagent "$@"
+run=(run --rm --name "$name")
+## Without a terminal (scripts, CI, pipes) a pseudo-TTY cannot be allocated.
+[ -t 0 ] || run+=(-T)
+
+exec "${compose[@]}" "${run[@]}" contagent "$@"

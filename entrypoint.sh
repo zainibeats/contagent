@@ -156,4 +156,24 @@ if [ -S /var/run/docker.sock ] && ! gosu "$AGENT_USER" test -w /var/run/docker.s
     usermod -aG "$DOCKER_GROUP" "$AGENT_USER"
 fi
 
+## Show what the agent can reach on the host, so a forgotten --docker or an
+## unexpected bind mount is visible at a glance. Interactive sessions only;
+## CONTAGENT_QUIET=1 hushes it (the launcher sets it for --attach).
+if [ -t 0 ] && [ -t 2 ] && [ "${CONTAGENT_QUIET:-0}" != 1 ]; then
+    log "mounts (rw = agent can modify):"
+    awk -v ssh="${SSH_AUTH_SOCK:-}" '
+        {
+            mp = $5; gsub(/\\040/, " ", mp)
+            if (mp == "/" || mp ~ /^\/(proc|sys|dev)(\/|$)/) next
+            if (mp ~ /^\/etc\/(hostname|hosts|resolv\.conf)$/ || mp ~ /\/docker-init$/) next
+            if (mp == "/ssh-agent" && ssh == "") next
+            split($6, o, ",")
+            note = ""
+            ## /var/run is a symlink to /run, so the kernel reports the latter.
+            if (mp ~ /^(\/var)?\/run\/docker\.sock$/) note = "  <- host Docker daemon, root-equivalent on the host"
+            if (mp == "/ssh-agent") note = "  <- host SSH agent"
+            printf "contagent:   %s  %s%s\n", o[1], mp, note
+        }' /proc/self/mountinfo >&2
+fi
+
 exec gosu "$AGENT_USER" "$@"

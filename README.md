@@ -85,9 +85,23 @@ contagent --docker               # also mount the host Docker socket
 contagent --codex codex          # allow Codex's nested Bubblewrap sandbox
 contagent -w ~/src/other-project # use another directory as the workspace
 contagent --build                # rebuild the image first
+contagent --attach               # another shell in this project's running session
 ```
 
 It refuses to use `/` or your home directory as the workspace, and paths containing spaces or colons (Compose cannot mount those). All sessions share the same `agent-home` volume, so you stay logged in across projects.
+
+Each workspace gets one session at a time, in a container named after the directory (e.g. `contagent-my-project-1234567890`). Launching again for the same workspace tells you to use `--attach`, which opens a second shell — or runs a command — inside that session, as the agent user, with the same mounts and environment. If a session was killed uncleanly and left its container behind, the launcher removes it before starting a new one.
+
+At startup, interactive sessions list what is mounted and whether the agent can write to it, so a stray `--docker` is hard to miss:
+
+```text
+contagent: mounts (rw = agent can modify):
+contagent:   rw  /home/agent
+contagent:   rw  /run/docker.sock  <- host Docker daemon, root-equivalent on the host
+contagent:   rw  /home/you/src/my-project
+```
+
+Set `CONTAGENT_QUIET=1` to hide it.
 
 ### 4. Use your agent
 
@@ -141,6 +155,7 @@ npm install -g @anthropic-ai/claude-code@latest
 | `GH_TOKEN` | Token for `gh`; also configures git credentials for HTTPS pushes | *(empty)* |
 | `SSH_AUTH_SOCK` | Host SSH agent socket to forward | host value |
 | `DOCKER_SUBNET` | Subnet for the container's bridge network | `10.213.7.0/24` |
+| `CONTAGENT_QUIET` | `1` hides the mount summary printed at startup | `0` |
 
 ### Network Subnet
 
@@ -163,6 +178,21 @@ If that last command names your WiFi interface instead of a `br-*` bridge, the s
 docker compose down
 docker compose run --rm contagent
 ```
+
+### Reaching Services on the Host
+
+Not enabled by default. To let the agent talk to something running on your host — a local model server like Ollama, a dev server, a database — add one line to the `contagent` service in `docker-compose.yml`:
+
+```yaml
+services:
+  contagent:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+
+Then use `host.docker.internal` instead of `localhost` inside the container, e.g. `http://host.docker.internal:11434` for Ollama. Docker Desktop (macOS/Windows) already provides this name, so the line is only needed on Linux, but it is harmless elsewhere.
+
+The host service must also accept connections from the container. A service bound to `127.0.0.1` is not reachable. On Linux, `host-gateway` resolves to the address of Docker's default `docker0` bridge (usually `172.17.0.1`; check with `getent hosts host.docker.internal` inside the container), so the service must listen on that address or on `0.0.0.0` — for Ollama, `OLLAMA_HOST=0.0.0.0 ollama serve`. Binding to `0.0.0.0` also exposes the service to your LAN unless a firewall blocks it, so prefer the `docker0` address where the service allows it.
 
 ### Persistence
 
@@ -248,6 +278,8 @@ contagent/
 ├── docker-compose.codex.yml  # Opt-in overlay for nested sandboxes
 ├── entrypoint.sh             # UID/GID matching, credentials, user switching
 ├── bashrc                    # Interactive shell defaults
+├── smoketest.sh              # Checks for the image, entrypoint, and launcher
+├── .github/workflows/        # CI: builds the image and runs smoketest.sh
 ├── .dockerignore
 ├── .env.example
 └── README.md
@@ -273,13 +305,31 @@ exit
 
 ### Long-Running Container
 
-To keep one container around and attach to it from several terminals:
+With the launcher, start a session in one terminal and join it from others:
+
+```bash
+contagent            # terminal 1
+contagent --attach   # terminal 2, 3, …
+```
+
+Without the launcher, you can keep one container around with Compose. Note that plain `docker compose exec` skips the entrypoint and lands you as root; go through it to get the agent user:
 
 ```bash
 docker compose up -d
-docker compose exec contagent bash
+docker compose exec contagent /usr/local/bin/entrypoint.sh
 docker compose down
 ```
+
+### Testing
+
+`smoketest.sh` runs throwaway sessions through the launcher and checks UID/GID mapping, workspace path and file ownership, the expected tools, Docker socket off by default and working with `--docker`, sudo on and off, and `--attach`. It uses its own Compose project and subnet, so it does not touch your `agent-home` volume or clash with an open session.
+
+```bash
+docker compose build
+./smoketest.sh
+```
+
+CI runs the same on every push and pull request (`.github/workflows/smoketest.yml`).
 
 ### Container Management
 
