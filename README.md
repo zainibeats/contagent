@@ -49,6 +49,8 @@ GIT_USER_EMAIL=you@example.com
 
 > Getting `HOST_UID`/`HOST_GID` right matters. Compose cannot read them automatically: `$UID` is a shell variable that is never exported, and `$GID` does not exist in bash at all. If they are wrong, the entrypoint prints a warning at startup telling you what to set.
 
+> Using the `contagent` launcher (below)? You can skip `PATH_TO_WORKSPACE`, `HOST_UID` and `HOST_GID` — it fills them in from the current directory and `id`.
+
 ### 3. Build and Run
 
 ```bash
@@ -58,6 +60,34 @@ docker compose build
 ## Start an interactive session
 docker compose run --rm contagent
 ```
+
+Or use the launcher, which makes the directory you run it from the workspace:
+
+```bash
+cd ~/src/my-project
+/path/to/contagent/contagent
+```
+
+### Launcher
+
+`./contagent` wraps `docker compose run --rm contagent` so you can start a session in any project without editing `.env`. It sets `PATH_TO_WORKSPACE` to the current directory and `HOST_UID`/`HOST_GID` from `id -u`/`id -g`; these override any values in `.env`. Everything else (agent packages, Git identity, API keys) still comes from `.env` next to the launcher.
+
+Link it onto your `PATH` once:
+
+```bash
+ln -s "$PWD/contagent" ~/.local/bin/contagent
+```
+
+```bash
+contagent                        # interactive shell in the current directory
+contagent claude                 # run a command instead of a shell
+contagent --docker               # also mount the host Docker socket
+contagent --codex codex          # allow Codex's nested Bubblewrap sandbox
+contagent -w ~/src/other-project # use another directory as the workspace
+contagent --build                # rebuild the image first
+```
+
+It refuses to use `/` or your home directory as the workspace, and paths containing spaces or colons (Compose cannot mount those). All sessions share the same `agent-home` volume, so you stay logged in across projects.
 
 ### 4. Use your agent
 
@@ -99,7 +129,7 @@ npm install -g @anthropic-ai/claude-code@latest
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `PATH_TO_WORKSPACE` | Host path mounted at the same path inside the container | *(required)* |
+| `PATH_TO_WORKSPACE` | Host path mounted at the same path inside the container | *(required; set by the launcher)* |
 | `HOST_UID` / `HOST_GID` | Host user IDs to match; run `id -u` / `id -g` | `1000` |
 | `AGENT_USER` | Container username | `agent` |
 | `AGENT_SUDO` | Passwordless sudo for the agent user (`0` disables) | `1` |
@@ -211,6 +241,7 @@ This avoids Git's `detected dubious ownership` error for bind-mounted repositori
 
 ```
 contagent/
+├── contagent                 # Launcher: current directory as workspace
 ├── Dockerfile                # Container image definition
 ├── docker-compose.yml        # Service configuration
 ├── docker-compose.docker.yml # Opt-in overlay for host Docker socket access
