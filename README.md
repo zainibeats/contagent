@@ -13,7 +13,7 @@ A provider-agnostic Docker environment for running AI coding agents (Claude Code
 - Forwards your SSH agent and provider API keys, so `git push` and agent auth work without extra setup
 - Gives the agent passwordless `sudo` inside the container, so a missing package is a one-line fix rather than a dead end
 - Forwards `TERM`, `COLORTERM`, and `TZ` so colours and timestamps match your host terminal
-- Mounts the host Docker socket so agents can run Docker commands without a nested daemon
+- Can optionally mount the host Docker socket so agents can run Docker commands without a nested daemon (off by default)
 
 **Why containerise at all:** the container is the security boundary. Running the agent as a non-root user in a disposable container is what makes full-autonomy modes — `claude --dangerously-skip-permissions`, `codex --full-auto` — a reasonable thing to do. Blast radius is the mounted workspace, not your home directory.
 
@@ -159,9 +159,15 @@ Two paths, both wired up by default:
 
 ### Docker Access
 
-The Compose file mounts `/var/run/docker.sock` and sets `DOCKER_HOST`. This lets the agent run `docker` and `docker compose` against the host daemon.
+The host Docker socket is **not** mounted by default. Anything that can reach it can start a privileged container and take over the host, which would make the container boundary meaningless — especially in full-autonomy modes.
 
-This is usually a better default than Docker-in-Docker for an interactive coding-agent container: it avoids a privileged nested daemon, keeps image builds cached by the host, and works with the same containers/images you already use locally. **Treat Docker socket access as privileged access to the host** — anything with the socket can start a privileged container and escape.
+When a session needs Docker, opt in with the overlay. It mounts `/var/run/docker.sock` and sets `DOCKER_HOST`, so the agent can run `docker` and `docker compose` against the host daemon:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.docker.yml run --rm contagent
+```
+
+This is usually a better choice than Docker-in-Docker for an interactive coding-agent container: it avoids a privileged nested daemon, keeps image builds cached by the host, and works with the same containers/images you already use locally. **Treat it as privileged access to the host** and only enable it for sessions that need it.
 
 ### Codex Sandbox Support
 
@@ -207,6 +213,7 @@ This avoids Git's `detected dubious ownership` error for bind-mounted repositori
 contagent/
 ├── Dockerfile                # Container image definition
 ├── docker-compose.yml        # Service configuration
+├── docker-compose.docker.yml # Opt-in overlay for host Docker socket access
 ├── docker-compose.codex.yml  # Opt-in overlay for nested sandboxes
 ├── entrypoint.sh             # UID/GID matching, credentials, user switching
 ├── bashrc                    # Interactive shell defaults

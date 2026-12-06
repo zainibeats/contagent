@@ -1,0 +1,12 @@
+## Opt-in overlay that gives the agent the host Docker daemon. Anything that can
+## reach the socket can start a privileged container and take over the host, so
+## this is not part of the default profile.
+##
+## Usage:
+##   docker compose -f docker-compose.yml -f docker-compose.docker.yml run --rm contagent
+services:
+  contagent:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - DOCKER_HOST=unix:///var/run/docker.sock

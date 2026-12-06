@@ -17,8 +17,8 @@ services:
       ## Agent credentials, settings, project history, and shell history live
       ## here. Without this volume every session starts logged out.
       - agent-home:/home/agent
-      ## Allow the agent to run Docker commands through the host Docker daemon
-      - /var/run/docker.sock:/var/run/docker.sock
+      ## The host Docker socket is not mounted by default; it is root-equivalent
+      ## on the host. Opt in with the docker-compose.docker.yml overlay.
       ## SSH agent forwarding, so `git push` over SSH works without copying
       ## private keys into the container. Falls back to /dev/null when the host
       ## has no agent running; the entrypoint detects that and unsets the var.
@@ -34,7 +34,6 @@ services:
       - AGENT_SUDO=${AGENT_SUDO:-1}
       - GIT_USER_NAME=${GIT_USER_NAME:-}
       - GIT_USER_EMAIL=${GIT_USER_EMAIL:-}
-      - DOCKER_HOST=unix:///var/run/docker.sock
       - SSH_AUTH_SOCK=/ssh-agent
       ## Terminal fidelity: without these, colours and timestamps differ from
       ## the host terminal the container was launched from.
